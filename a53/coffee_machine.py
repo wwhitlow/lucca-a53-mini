@@ -1,7 +1,9 @@
 import asyncio
 from bleak import BleakClient
+from bleak.exc import BleakCharacteristicNotFoundError
 from a53.bt.ble_utils import discover_s1_devices
 from a53.parsers.characteristic_parsers import get_parser
+from a53.parsers.schedule_coder import ScheduleCoder
 from datetime import datetime, timedelta
 from a53.common.logging import get_logger
 from a53.common.power_state_estimator import PowerStateEstimator, PowerState
@@ -126,7 +128,12 @@ class CoffeeMachine:
             raise ConnectionError("Not connected to the coffee machine.")
 
         L.info(f"Fetching {name} boiler data...")
-        raw_data = await self._client.read_gatt_char(uuid)
+        try:
+            raw_data = await self._client.read_gatt_char(uuid)
+        except BleakCharacteristicNotFoundError:
+            # Older firmware (e.g. S1 v.01.23) has no boiler service.
+            L.warning(f"{name} boiler temperature is not supported by this device.")
+            return {"name": name, "state": "Unsupported", "temp": None}
 
         parser = get_parser(uuid)
         if parser:
@@ -218,6 +225,13 @@ class CoffeeMachine:
 
         L.info("Fetching schedule...")
         raw_schedule_data = await self._client.read_gatt_char(self.UUID_SCHEDULE)
+        if len(raw_schedule_data) != ScheduleCoder.SCHEDULE_LENGTH:
+            # Don't treat an unknown format as an empty schedule: power on/off
+            # writes back what it read here and would erase the real schedule.
+            raise ValueError(
+                f"Unexpected schedule format: got {len(raw_schedule_data)} bytes, "
+                f"expected {ScheduleCoder.SCHEDULE_LENGTH} ({raw_schedule_data.hex()})"
+            )
 
         parser = get_parser(self.UUID_SCHEDULE)
         if parser:

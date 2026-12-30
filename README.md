@@ -2,7 +2,8 @@
 
 ![image of the A53 Mini](images/a53.png?raw=true)
 
-This project allows you to interact with S1 v.02.07 BLE devices,
+This project allows you to interact with S1 BLE devices (developed against v.02.07;
+v.01.23 has no boiler temperature service, so temperatures are unavailable there),
 which is the timer installed in [LUCCA A53 Mini](https://clivecoffee.com/products/lucca-a53-mini-espresso-machine-by-la-spaziale?variant=39948235440216) Espresso machines.
 
 The A53 is a custom built variant of the [La Spaziale Mini Vivaldi II](https://clivecoffee.com/products/la-spaziale-mini-vivaldi-ii-espresso-machine),

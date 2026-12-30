@@ -14,6 +14,7 @@ class ScheduleCoder:
     # Format string for a single 4-byte schedule slot: End Minute, End Hour, Start Minute, Start Hour (with boiler bit)
     # Using little-endian byte order (not strictly necessary for single bytes, but good practice)
     _SLOT_FORMAT = "<BBBB"
+    SCHEDULE_LENGTH = 84  # 7 days * 3 slots * 4 bytes
 
     @staticmethod
     def encode_schedule(schedule_data: dict) -> bytearray:

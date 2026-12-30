@@ -11,7 +11,7 @@ L = get_logger(__name__)
 
 async def main():
     parser = argparse.ArgumentParser(
-        description="List or poll BLE characteristics for S1 v.02.07 devices."
+        description="List or poll BLE characteristics for S1 devices."
     )
     parser.add_argument(
         "--poll",

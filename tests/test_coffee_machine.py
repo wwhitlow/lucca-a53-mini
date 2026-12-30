@@ -3,7 +3,8 @@ from unittest.mock import patch, AsyncMock
 from datetime import datetime
 from a53.coffee_machine import CoffeeMachine
 from tests.fake_bleak_client import FakeBleakClient
-from a53.parsers.constants import UUID_TIMER_STATE
+from bleak.exc import BleakCharacteristicNotFoundError
+from a53.parsers.constants import UUID_BREW_BOILER, UUID_SCHEDULE, UUID_TIMER_STATE
 
 
 class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
@@ -43,6 +44,24 @@ class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
         data = await self.machine.get_steam_boiler_temp()
         self.assertEqual(data["name"], "Steam")
         self.assertEqual(data["temp"], 130.0)
+
+    async def test_boiler_temp_unsupported(self):
+        self.fake_bleak_client.read_gatt_char = AsyncMock(
+            side_effect=BleakCharacteristicNotFoundError(UUID_BREW_BOILER)
+        )
+        data = await self.machine.get_brew_boiler_temp()
+        self.assertEqual(
+            data, {"name": "Brew", "state": "Unsupported", "temp": None}
+        )
+
+    async def test_power_on_with_unknown_schedule_format_writes_nothing(self):
+        self.fake_bleak_client.set_characteristic_value(
+            UUID_SCHEDULE, bytearray([0, 9, 30, 0x86] * 14)
+        )
+        self.fake_bleak_client.write_gatt_char = AsyncMock()
+        with self.assertRaises(ValueError):
+            await self.machine.power_on()
+        self.fake_bleak_client.write_gatt_char.assert_not_called()
 
     async def test_enable_disable_schedule(self):
         # Enable schedule
