@@ -95,7 +95,7 @@ The S1 device communicates over Bluetooth Low Energy (BLE) using custom characte
         *   Byte 0: Year (since 2000)
         *   Byte 1: Month (1-12)
         *   Byte 2: Day (1-31)
-        *   Byte 3: Unknown/Reserved
+        *   Byte 3: Day of week (Monday = 0, Sunday = 6)
         *   Byte 4: Hour (0-23)
         *   Byte 5: Minute (0-59)
         *   Byte 6: Second (0-59)

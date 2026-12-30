@@ -123,3 +123,38 @@ class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
 
         # Test power off
         await self.machine.power_off()
+
+    @patch("a53.coffee_machine.asyncio.sleep", return_value=None)
+    async def test_power_change_restores_machine_after_any_failed_write(self, _):
+        self.machine._backup_schedule = unittest.mock.MagicMock()
+        schedule = {"Friday": [{"start": "10:00", "end": "11:30", "boiler_on": True}]}
+        real_write = self.fake_bleak_client.write_gatt_char
+
+        for drop_connection in (False, True):
+            for failing_write in range(1, 9):
+                with self.subTest(write=failing_write, drop=drop_connection):
+                    self.fake_bleak_client._is_connected = True
+                    self.machine._is_connected = True
+                    self.fake_bleak_client.set_schedule(schedule)
+                    count = 0
+
+                    async def flaky_write(uuid, data, **kwargs):
+                        nonlocal count
+                        count += 1
+                        if count == failing_write:
+                            if drop_connection:
+                                self.fake_bleak_client._is_connected = False
+                                self.machine._is_connected = False
+                            raise OSError("write failed")
+                        await real_write(uuid, data, **kwargs)
+
+                    self.fake_bleak_client.write_gatt_char = flaky_write
+                    try:
+                        await self.machine.power_on()
+                    except OSError:
+                        pass
+
+                    self.assertEqual(await self.machine.get_schedule(), schedule)
+                    self.assertFalse(await self.machine.get_timer_state())
+                    machine_time = await self.machine.get_current_time()
+                    self.assertEqual(machine_time.date(), datetime.now().date())

@@ -39,7 +39,7 @@ class DateTimeParser(CharacteristicParser):
             year = value[0] + 2000
             month = value[1]
             day = value[2]
-            # value[3] is unknown
+            # value[3] is the weekday (Monday = 0)
             hour = value[4]
             minute = value[5]
             second = value[6]
@@ -56,7 +56,7 @@ class DateTimeParser(CharacteristicParser):
                 dt.year - 2000,
                 dt.month,
                 dt.day,
-                0,  # Unknown byte
+                dt.weekday(),  # Monday = 0
                 dt.hour,
                 dt.minute,
                 dt.second,

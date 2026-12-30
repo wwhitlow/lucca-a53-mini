@@ -16,6 +16,13 @@ from a53.parsers.constants import (
 
 
 class TestCharacteristicParsers(unittest.TestCase):
+    def test_datetime_encodes_weekday(self):
+        # Matches a reading from an S1 v.01.23 device (a Wednesday).
+        encoded = DateTimeParser("Test Time").encode_value(
+            datetime(2026, 12, 30, 17, 42, 0)
+        )
+        self.assertEqual(encoded.hex(), "1a0c1e02112a00")
+
     def test_datetime_parser(self):
         parser = DateTimeParser("Test Time")
         now = datetime.now()

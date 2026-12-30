@@ -381,6 +381,16 @@ class CoffeeMachine:
         L.info("Reading current schedule...")
         original_schedule = await self._get_schedule_unlocked()
         self._backup_schedule(original_schedule)
+        try:
+            await self._apply_temporary_schedule(power_state, steam_boiler)
+        finally:
+            # Always undo the temporary schedule and time, even after a failure.
+            await self._restore_after_power_change(original_schedule)
+
+    async def _apply_temporary_schedule(self, power_state: bool, steam_boiler: bool):
+        """
+        Triggers a power change using a temporary schedule and machine time.
+        """
         await self._enable_schedule_unlocked(True)
 
         L.info("Setting new schedule...")
@@ -398,10 +408,10 @@ class CoffeeMachine:
 
         if power_state == self.POWER_ON:
             time = datetime(2024, 1, 1, 9, 5, 0)
-            L.info(f"Setting machine time to Monday 9:05AM (within temp schedule).")
+            L.info("Setting machine time to Monday 9:05AM (within temp schedule).")
         else:
             time = datetime(2024, 1, 1, 10, 5, 0)
-            L.info(f"Setting machine time to Monday 10:05AM (outside temp schedule).")
+            L.info("Setting machine time to Monday 10:05AM (outside temp schedule).")
 
         last_sync_time = time - timedelta(minutes=1)
         await self._set_last_sync_time_unlocked(last_sync_time)
@@ -409,19 +419,57 @@ class CoffeeMachine:
         L.info("Machine time set.")
 
         await asyncio.sleep(1)
-        await self._enable_schedule_unlocked(False)
-        await asyncio.sleep(1)
 
-        L.info("Setting machine time back to current local time...")
-        current_local_time = datetime.now()
-        last_sync_time = current_local_time - timedelta(minutes=1)
-        await self._set_last_sync_time_unlocked(current_local_time)
-        await self._set_current_time_unlocked(current_local_time)
-        L.info("Machine time set back to current local time.")
+    async def _restore_after_power_change(self, original_schedule: dict):
+        """
+        Disables the timer, then restores the real time and original schedule.
 
-        L.info("Restoring original schedule...")
-        await self._set_schedule_unlocked(original_schedule)
-        L.info("Original schedule restored.")
+        Each step is attempted even if an earlier one fails.
+        """
+
+        async def disable_timer():
+            await self._enable_schedule_unlocked(False)
+            await asyncio.sleep(1)
+
+        async def restore_time():
+            now = datetime.now()
+            await self._set_last_sync_time_unlocked(now)
+            await self._set_current_time_unlocked(now)
+
+        async def restore_schedule():
+            await self._set_schedule_unlocked(original_schedule)
+
+        failed = []
+        for name, step in (
+            ("disable timer", disable_timer),
+            ("restore time", restore_time),
+            ("restore schedule", restore_schedule),
+        ):
+            if not await self._retry_step(name, step):
+                failed.append(name)
+        if failed:
+            raise RuntimeError(
+                f"Machine was not fully restored; failed to: {', '.join(failed)}. "
+                "The original schedule is in the latest schedule.*.json backup."
+            )
+        L.info("Original time and schedule restored; schedule timer is disabled.")
+
+    async def _retry_step(self, name: str, step, attempts: int = 3) -> bool:
+        """
+        Runs a restore step, reconnecting and retrying if it fails.
+        """
+        for attempt in range(1, attempts + 1):
+            try:
+                if not self._client.is_connected:
+                    # Connect directly: connect() needs the lock we already hold.
+                    await self._client.connect()
+                    self._is_connected = self._client.is_connected
+                await step()
+                return True
+            except Exception as e:
+                L.warning(f"Failed to {name} (attempt {attempt}/{attempts}): {e}")
+                await asyncio.sleep(1)
+        return False
 
     async def _set_time_characteristic(self, dt: datetime, uuid: str, description: str):
         """
