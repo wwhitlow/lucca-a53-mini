@@ -1,6 +1,6 @@
 import asyncio
 from bleak import BleakClient
-from bleak.exc import BleakCharacteristicNotFoundError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from a53.bt.ble_utils import discover_s1_devices
 from a53.parsers.characteristic_parsers import get_parser
 from a53.parsers.schedule_coder import ScheduleCoder
@@ -323,7 +323,16 @@ class CoffeeMachine:
         Args:
             dt: A datetime object representing the time to set.
         """
-        await self._set_time_characteristic(dt, self.UUID_CURRENT_TIME, "current time")
+        try:
+            await self._set_time_characteristic(
+                dt, self.UUID_CURRENT_TIME, "current time"
+            )
+        except BleakError as e:
+            # Known firmware exposes this as read-only (the clock is set through
+            # the last sync time). macOS ignores the write but Linux rejects it.
+            if not self._client.is_connected:
+                raise
+            L.info(f"Current time is not directly writable, continuing: {e}")
 
     async def set_last_sync_time(self, dt: datetime):
         """

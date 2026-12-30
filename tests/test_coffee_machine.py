@@ -3,8 +3,14 @@ from unittest.mock import patch, AsyncMock
 from datetime import datetime
 from a53.coffee_machine import CoffeeMachine
 from tests.fake_bleak_client import FakeBleakClient
-from bleak.exc import BleakCharacteristicNotFoundError
-from a53.parsers.constants import UUID_BREW_BOILER, UUID_SCHEDULE, UUID_TIMER_STATE
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
+from a53.parsers.constants import (
+    UUID_BREW_BOILER,
+    UUID_CURRENT_TIME,
+    UUID_LAST_SYNC_TIME,
+    UUID_SCHEDULE,
+    UUID_TIMER_STATE,
+)
 
 
 class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
@@ -158,3 +164,27 @@ class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(await self.machine.get_timer_state())
                     machine_time = await self.machine.get_current_time()
                     self.assertEqual(machine_time.date(), datetime.now().date())
+
+    @patch("a53.coffee_machine.asyncio.sleep", return_value=None)
+    async def test_power_change_when_current_time_write_is_rejected(self, _):
+        # Linux (BlueZ) raises when writing to a read-only characteristic.
+        self.machine._backup_schedule = unittest.mock.MagicMock()
+        schedule = {"Friday": [{"start": "10:00", "end": "11:30", "boiler_on": True}]}
+        self.fake_bleak_client.set_schedule(schedule)
+        real_write = self.fake_bleak_client.write_gatt_char
+
+        async def bluez_write(uuid, data, **kwargs):
+            if uuid == UUID_CURRENT_TIME:
+                raise BleakError("NotSupported")
+            await real_write(uuid, data, **kwargs)
+
+        self.fake_bleak_client.write_gatt_char = bluez_write
+        await self.machine.power_on()
+        await self.machine.power_off()
+
+        self.assertEqual(await self.machine.get_schedule(), schedule)
+        self.assertFalse(await self.machine.get_timer_state())
+        synced = self.fake_bleak_client.get_parsed_characteristic_value(
+            UUID_LAST_SYNC_TIME
+        )
+        self.assertTrue(synced[0][1].startswith(f"{datetime.now():%Y-%m-%d}"))
