@@ -28,6 +28,10 @@ class CoffeeMachine:
     POWER_ON = True
     POWER_OFF = False
 
+    # Seconds. On a weak signal, aborted attempts that bleak retries can take
+    # close to its 10s default.
+    CONNECT_TIMEOUT = 30.0
+
     def __init__(self, address: str):
         """
         Initializes the CoffeeMachine with the BLE device address.
@@ -36,7 +40,11 @@ class CoffeeMachine:
             address: The BLE address of the coffee machine.
         """
         self._address = address
-        self._client = BleakClient(address, disconnected_callback=self._on_disconnect)
+        self._client = BleakClient(
+            address,
+            disconnected_callback=self._on_disconnect,
+            timeout=self.CONNECT_TIMEOUT,
+        )
         self._is_connected = False
         self._connection_lock = asyncio.Lock()
         self._auto_reconnect = True  # Automatically attempt to reconnect on disconnect
