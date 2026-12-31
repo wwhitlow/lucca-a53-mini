@@ -7,11 +7,21 @@ L = get_logger(__name__)
 # "S1 v.01.23", so match on the prefix only.
 S1_NAME_PREFIX = "S1 v."
 
+# A single 5s scan can miss the device on a weak signal.
+SCAN_ATTEMPTS = 4
+
 
 async def discover_s1_devices():
     L.info(f"Scanning for '{S1_NAME_PREFIX}*'")
-    devices = await BleakScanner.discover()
-    s1_devices = [d for d in devices if d.name and d.name.startswith(S1_NAME_PREFIX)]
+    s1_devices = []
+    for attempt in range(1, SCAN_ATTEMPTS + 1):
+        devices = await BleakScanner.discover()
+        s1_devices = [
+            d for d in devices if d.name and d.name.startswith(S1_NAME_PREFIX)
+        ]
+        if s1_devices:
+            break
+        L.info(f"No S1 device seen (scan {attempt}/{SCAN_ATTEMPTS}).")
     if not s1_devices:
         L.info("No S1 devices found.")
         return []
