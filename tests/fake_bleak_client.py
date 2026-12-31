@@ -125,6 +125,9 @@ class FakeBleakClient:
             if uuid_lower in [UUID_BREW_BOILER, UUID_STEAM_BOILER]:
                 raise PermissionError(f"Characteristic {uuid} is read-only.")
             self._characteristics[uuid_lower] = bytearray(data)  # Store a copy
+            if uuid_lower == UUID_LAST_SYNC_TIME:
+                # The machine's clock follows the last sync time.
+                self._characteristics[UUID_CURRENT_TIME] = bytearray(data)
             print(f"FakeBleakClient: Writing {data.hex()} to {uuid_lower}")
             # Simulate notification if there's a callback registered
             if uuid_lower in self._notifications:

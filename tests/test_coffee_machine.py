@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch, AsyncMock
 from datetime import datetime
-from a53.coffee_machine import CoffeeMachine
+from a53.coffee_machine import CoffeeMachine, VerificationError
 from tests.fake_bleak_client import FakeBleakClient
 from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from a53.parsers.constants import (
@@ -188,3 +188,27 @@ class TestCoffeeMachine(unittest.IsolatedAsyncioTestCase):
             UUID_LAST_SYNC_TIME
         )
         self.assertTrue(synced[0][1].startswith(f"{datetime.now():%Y-%m-%d}"))
+
+    @patch("a53.coffee_machine.asyncio.sleep", return_value=None)
+    async def test_ignored_write_is_reported(self, _):
+        self.fake_bleak_client.set_schedule_status(False)
+        self.fake_bleak_client.write_gatt_char = AsyncMock()  # Accepted, no effect
+        with self.assertRaises(VerificationError):
+            await self.machine.enable_schedule(True)
+        with self.assertRaises(VerificationError):
+            await self.machine.set_schedule(
+                {"Monday": [{"start": "06:00", "end": "09:00", "boiler_on": True}]}
+            )
+
+    @patch("a53.coffee_machine.asyncio.sleep", return_value=None)
+    async def test_power_change_unconfirmed_when_clock_does_not_move(self, _):
+        self.machine._backup_schedule = unittest.mock.MagicMock()
+        self.assertTrue(await self.machine.power_on())
+        real_write = self.fake_bleak_client.write_gatt_char
+
+        async def clock_ignores_writes(uuid, data, **kwargs):
+            if uuid not in (UUID_CURRENT_TIME, UUID_LAST_SYNC_TIME):
+                await real_write(uuid, data, **kwargs)
+
+        self.fake_bleak_client.write_gatt_char = clock_ignores_writes
+        self.assertFalse(await self.machine.power_on())

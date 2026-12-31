@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lucca-a53"
+version = "0.1.0"
+description = "Bluetooth control for La Spaziale S1 / LUCCA A53 Mini espresso machines"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["bleak"]
+
+[tool.setuptools.packages.find]
+include = ["a53*"]

@@ -11,6 +11,10 @@ from a53.common.power_state_estimator import PowerStateEstimator, PowerState
 L = get_logger(__name__)
 
 
+class VerificationError(Exception):
+    """The machine did not report back the value that was just written."""
+
+
 class CoffeeMachine:
     """
     A high-level API for controlling the coffee machine via Bluetooth LE.
@@ -31,13 +35,16 @@ class CoffeeMachine:
     # Seconds. On a weak signal, aborted attempts that bleak retries can take
     # close to its 10s default.
     CONNECT_TIMEOUT = 30.0
+    VERIFY_ATTEMPTS = 5  # One second apart
+    CLOCK_TOLERANCE = timedelta(minutes=3)
 
-    def __init__(self, address: str):
+    def __init__(self, address: str, auto_reconnect: bool = True):
         """
         Initializes the CoffeeMachine with the BLE device address.
 
         Args:
             address: The BLE address of the coffee machine.
+            auto_reconnect: Reconnect in the background after an unexpected drop.
         """
         self._address = address
         self._client = BleakClient(
@@ -47,7 +54,7 @@ class CoffeeMachine:
         )
         self._is_connected = False
         self._connection_lock = asyncio.Lock()
-        self._auto_reconnect = True  # Automatically attempt to reconnect on disconnect
+        self._auto_reconnect = auto_reconnect
         self.brew_boiler_estimator = PowerStateEstimator()
         self.steam_boiler_estimator = PowerStateEstimator()
 
@@ -185,7 +192,35 @@ class CoffeeMachine:
             f"Setting timer state to {'Enabled' if enabled else 'Disabled'} (writing {value.hex()} to {self.UUID_TIMER_STATE})..."
         )
         await self._client.write_gatt_char(self.UUID_TIMER_STATE, value)
-        L.info("Timer state command sent.")
+        await self._verify_value("schedule timer", self.UUID_TIMER_STATE, value)
+
+    async def _verify(self, name: str, check):
+        """
+        Polls `check()` until it returns True, or raises VerificationError.
+        """
+        for attempt in range(self.VERIFY_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(1)
+            if await check():
+                L.info(f"Confirmed by the machine: {name}.")
+                return
+        raise VerificationError(f"The machine did not confirm the {name}.")
+
+    async def _verify_value(self, name: str, uuid: str, expected):
+        async def check():
+            return bytes(await self._client.read_gatt_char(uuid)) == bytes(expected)
+
+        await self._verify(name, check)
+
+    async def _verify_clock(self, expected: datetime):
+        async def check():
+            try:
+                actual = await self._get_current_time_unlocked()
+            except ValueError:  # Not a valid date
+                return False
+            return abs(actual - expected) <= self.CLOCK_TOLERANCE
+
+        await self._verify("clock", check)
 
     async def get_timer_state(self) -> bool:
         """
@@ -279,7 +314,7 @@ class CoffeeMachine:
             f"Setting schedule (writing {encoded_schedule.hex()} to {self.UUID_SCHEDULE})..."
         )
         await self._client.write_gatt_char(self.UUID_SCHEDULE, encoded_schedule)
-        L.info("Schedule command sent.")
+        await self._verify_value("schedule", self.UUID_SCHEDULE, encoded_schedule)
 
     async def get_current_time(self) -> datetime:
         """
@@ -363,23 +398,38 @@ class CoffeeMachine:
             dt, self.UUID_LAST_SYNC_TIME, "last sync time"
         )
 
-    async def power_on(self):
+    async def power_on(self) -> bool:
         """
         Powers on the machine by setting a specific schedule and manipulating time.
+
+        Returns:
+            True if the machine reported the temporary time that triggers the
+            change. It has no way to report its actual power state.
         """
         L.info("Powering on the machine...")
         async with self._connection_lock:
-            await self._set_power_state(self.POWER_ON)
-        L.info("Machine powered on successfully.")
+            confirmed = await self._set_power_state(self.POWER_ON)
+        self._log_power_result("on", confirmed)
+        return confirmed
 
-    async def power_off(self):
+    async def power_off(self) -> bool:
         """
         Powers off the machine by setting a specific schedule and manipulating time.
+
+        Returns:
+            The same as power_on().
         """
         L.info("Powering off the machine...")
         async with self._connection_lock:
-            await self._set_power_state(self.POWER_OFF)
-        L.info("Machine powered off successfully.")
+            confirmed = await self._set_power_state(self.POWER_OFF)
+        self._log_power_result("off", confirmed)
+        return confirmed
+
+    def _log_power_result(self, word: str, confirmed: bool):
+        if confirmed:
+            L.info(f"The machine accepted the power {word} trigger.")
+        else:
+            L.warning(f"Power {word} was sent but not confirmed. Check the machine.")
 
     async def _set_power_state(self, power_state: bool, steam_boiler: bool = True):
         """
@@ -399,10 +449,11 @@ class CoffeeMachine:
         original_schedule = await self._get_schedule_unlocked()
         self._backup_schedule(original_schedule)
         try:
-            await self._apply_temporary_schedule(power_state, steam_boiler)
+            confirmed = await self._apply_temporary_schedule(power_state, steam_boiler)
         finally:
             # Always undo the temporary schedule and time, even after a failure.
             await self._restore_after_power_change(original_schedule)
+        return confirmed
 
     async def _apply_temporary_schedule(self, power_state: bool, steam_boiler: bool):
         """
@@ -433,9 +484,14 @@ class CoffeeMachine:
         last_sync_time = time - timedelta(minutes=1)
         await self._set_last_sync_time_unlocked(last_sync_time)
         await self._set_current_time_unlocked(time)
-        L.info("Machine time set.")
-
         await asyncio.sleep(1)
+        try:
+            await self._verify_clock(time)
+            return True
+        except VerificationError as e:
+            # Not fatal: restoring the real time and schedule matters more.
+            L.warning(str(e))
+            return False
 
     async def _restore_after_power_change(self, original_schedule: dict):
         """
@@ -452,6 +508,7 @@ class CoffeeMachine:
             now = datetime.now()
             await self._set_last_sync_time_unlocked(now)
             await self._set_current_time_unlocked(now)
+            await self._verify_clock(now)
 
         async def restore_schedule():
             await self._set_schedule_unlocked(original_schedule)
